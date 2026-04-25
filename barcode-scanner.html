@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Barcode Scanner</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f4f4f4; color: #111; min-height: 100vh; }
+
+  .topbar { background: #fff; border-bottom: 1px solid #e5e5e5; padding: 14px 16px; display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 10; }
+  .topbar-icon { width: 34px; height: 34px; background: #e8f0fe; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .topbar-icon svg { width: 18px; height: 18px; stroke: #1a73e8; fill: none; stroke-width: 2; stroke-linecap: round; }
+  .topbar-title { font-size: 17px; font-weight: 600; }
+  .topbar-sub { font-size: 12px; color: #888; }
+
+  .section { padding: 12px 16px; }
+
+  .card { background: #fff; border-radius: 14px; overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,0.07); margin-bottom: 14px; }
+
+  #camera-wrap { position: relative; width: 100%; aspect-ratio: 4/3; background: #111; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  #camera-wrap video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #camera-wrap canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  #placeholder { color: #888; font-size: 13px; text-align: center; padding: 2rem 1rem; line-height: 1.6; }
+  #placeholder svg { width: 40px; height: 40px; stroke: #555; fill: none; stroke-width: 1.5; stroke-linecap: round; margin-bottom: 10px; }
+
+  .scan-overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 68%; height: 40%; pointer-events: none; }
+  .scan-overlay::before { content: ''; position: absolute; inset: 0; border: 1.5px solid rgba(255,255,255,0.5); border-radius: 8px; }
+  .scan-line { position: absolute; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #4285f4, transparent); top: 0; animation: sweep 2s ease-in-out infinite; }
+  @keyframes sweep { 0%,100%{top:0%;opacity:0.5} 50%{top:98%;opacity:1} }
+  .corner { position: absolute; width: 18px; height: 18px; }
+  .corner.tl{top:-1px;left:-1px;border-top:3px solid #4285f4;border-left:3px solid #4285f4;border-radius:6px 0 0 0}
+  .corner.tr{top:-1px;right:-1px;border-top:3px solid #4285f4;border-right:3px solid #4285f4;border-radius:0 6px 0 0}
+  .corner.bl{bottom:-1px;left:-1px;border-bottom:3px solid #4285f4;border-left:3px solid #4285f4;border-radius:0 0 0 6px}
+  .corner.br{bottom:-1px;right:-1px;border-bottom:3px solid #4285f4;border-right:3px solid #4285f4;border-radius:0 0 6px 0}
+
+  .controls { padding: 12px 14px; display: flex; gap: 8px; align-items: center; }
+  #btn-start { flex: 1; padding: 11px 14px; background: #1a73e8; color: #fff; border: none; border-radius: 10px; font-size: 15px; font-weight: 600; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  #btn-start.stop { background: #ea4335; }
+  #btn-start:active { opacity: 0.85; }
+
+  .status-bar { font-size: 12px; color: #777; padding: 7px 14px 10px; display: flex; align-items: center; gap: 7px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc; flex-shrink: 0; transition: background 0.3s; }
+  .dot.active { background: #34a853; }
+  .dot.found { background: #4285f4; animation: blink 0.4s ease; }
+  @keyframes blink { 0%{transform:scale(1)} 50%{transform:scale(1.8)} 100%{transform:scale(1)} }
+
+  .manual-row { padding: 10px 14px 14px; display: flex; gap: 8px; border-top: 1px solid #f0f0f0; }
+  #manual-input { flex: 1; padding: 10px 12px; border: 1px solid #ddd; border-radius: 10px; font-size: 14px; background: #fafafa; outline: none; }
+  #manual-input:focus { border-color: #4285f4; background: #fff; }
+  #btn-add { padding: 10px 16px; background: #e8f0fe; color: #1a73e8; border: none; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  #btn-add:active { opacity: 0.8; }
+
+  .sheet-header { padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f0f0f0; }
+  .sheet-title { font-size: 14px; font-weight: 600; }
+  .sheet-count { font-size: 12px; color: #999; font-weight: 400; margin-left: 5px; }
+  .sheet-btns { display: flex; gap: 6px; }
+  .btn-sm { padding: 6px 11px; font-size: 12px; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff; cursor: pointer; color: #555; -webkit-tap-highlight-color: transparent; }
+  .btn-sm:active { background: #f5f5f5; }
+
+  .sheet-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 300px; }
+  thead { background: #f8f9fa; }
+  th { padding: 9px 12px; text-align: left; font-weight: 600; color: #555; border-bottom: 1px solid #eee; font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; }
+  td { padding: 10px 12px; color: #111; border-bottom: 1px solid #f3f3f3; }
+  tr:last-child td { border-bottom: none; }
+  td.code { font-family: 'Courier New', monospace; font-size: 13px; font-weight: 600; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td.ts { font-size: 11px; color: #888; white-space: nowrap; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 600; }
+  .badge-cam { background: #e8f0fe; color: #1a73e8; }
+  .badge-man { background: #f1f3f4; color: #777; }
+  .del-btn { background: none; border: none; cursor: pointer; color: #ccc; font-size: 16px; padding: 2px 5px; border-radius: 6px; line-height: 1; -webkit-tap-highlight-color: transparent; }
+  .del-btn:active { color: #ea4335; background: #fce8e6; }
+
+  tr.flash td { animation: flash 1.2s ease forwards; }
+  @keyframes flash { 0%{background:#e8f0fe} 100%{background:transparent} }
+
+  .empty { text-align: center; padding: 28px 16px; color: #aaa; font-size: 13px; }
+
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #323232; color: #fff; padding: 10px 20px; border-radius: 999px; font-size: 13px; font-weight: 500; opacity: 0; transition: opacity 0.3s; pointer-events: none; z-index: 999; white-space: nowrap; }
+  .toast.show { opacity: 1; }
+
+  @media (prefers-color-scheme: dark) {
+    body { background: #1a1a1a; color: #eee; }
+    .card { background: #242424; box-shadow: 0 1px 4px rgba(0,0,0,0.3); }
+    .topbar { background: #242424; border-color: #333; }
+    .topbar-icon { background: #1a3260; }
+    .topbar-sub { color: #777; }
+    #manual-input { background: #333; border-color: #444; color: #eee; }
+    #manual-input:focus { border-color: #4285f4; background: #2a2a2a; }
+    #btn-add { background: #1a3260; color: #7baaf7; }
+    .btn-sm { background: #2a2a2a; border-color: #444; color: #aaa; }
+    th { background: #1e1e1e; color: #888; border-color: #333; }
+    td { border-color: #2e2e2e; color: #ddd; }
+    .sheet-header { border-color: #333; }
+    .manual-row { border-color: #333; }
+    .badge-cam { background: #1a3260; color: #7baaf7; }
+    .badge-man { background: #2e2e2e; color: #888; }
+    .del-btn { color: #444; }
+    td.ts { color: #666; }
+    .dot { background: #444; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-icon">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="3" height="18" rx="1"/><rect x="8" y="3" width="1.5" height="18" rx="0.5"/><rect x="11.5" y="3" width="3" height="18" rx="1"/><rect x="16.5" y="3" width="1.5" height="18" rx="0.5"/><rect x="20" y="3" width="1" height="18" rx="0.5"/></svg>
+  </div>
+  <div>
+    <div class="topbar-title">Barcode Scanner</div>
+    <div class="topbar-sub">Tap to scan · logs to sheet</div>
+  </div>
+</div>
+
+<div class="section">
+
+  <div class="card">
+    <div id="camera-wrap">
+      <div id="placeholder">
+        <svg viewBox="0 0 24 24"><path d="M23 7V2h-5M1 7V2h5M23 17v5h-5M1 17v5h5"/><rect x="8" y="7" width="8" height="10" rx="2"/></svg>
+        <div>Tap <strong>Start Camera</strong> below<br>to begin scanning barcodes</div>
+      </div>
+    </div>
+    <div class="controls">
+      <button id="btn-start" onclick="toggleCamera()">&#9654; Start Camera</button>
+    </div>
+    <div class="status-bar">
+      <div class="dot" id="dot"></div>
+      <span id="status-text">Camera off</span>
+    </div>
+    <div class="manual-row">
+      <input id="manual-input" type="text" inputmode="numeric" placeholder="Or type barcode number..." onkeydown="if(event.key==='Enter')addManual()" />
+      <button id="btn-add" onclick="addManual()">Add</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="sheet-header">
+      <span class="sheet-title">Scan Log <span class="sheet-count" id="count-badge">(0 entries)</span></span>
+      <div class="sheet-btns">
+        <button class="btn-sm" onclick="clearSheet()">Clear</button>
+        <button class="btn-sm" onclick="exportCSV()">&#8681; CSV</button>
+      </div>
+    </div>
+    <div class="sheet-wrap">
+      <table id="sheet-table">
+        <thead>
+          <tr><th>#</th><th>Barcode</th><th>Time</th><th>Via</th><th></th></tr>
+        </thead>
+        <tbody id="sheet-body">
+          <tr><td colspan="5" class="empty">No barcodes yet — start scanning!</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let scanning = false;
+let rows = [];
+let lastCode = '';
+let lastTime = 0;
+const dotEl = document.getElementById('dot');
+const statusEl = document.getElementById('status-text');
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2000);
+}
+
+function toggleCamera() {
+  if (!scanning) startCamera(); else stopCamera();
+}
+
+function startCamera() {
+  const wrap = document.getElementById('camera-wrap');
+  document.getElementById('placeholder').style.display = 'none';
+
+  const overlay = document.createElement('div');
+  overlay.id = 'overlay';
+  overlay.className = 'scan-overlay';
+  overlay.innerHTML = '<div class="scan-line"></div><div class="corner tl"></div><div class="corner tr"></div><div class="corner bl"></div><div class="corner br"></div>';
+
+  Quagga.init({
+    inputStream: {
+      type: 'LiveStream',
+      target: wrap,
+      constraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } }
+    },
+    decoder: {
+      readers: ['ean_reader','ean_8_reader','code_128_reader','code_39_reader','upc_reader','upc_e_reader','codabar_reader','i2of5_reader']
+    },
+    locate: true,
+    locator: { patchSize: 'medium', halfSample: true }
+  }, function(err) {
+    if (err) {
+      alert('Could not access camera.\n\n' + (err.message || err) + '\n\nMake sure you allow camera access and are using HTTPS.');
+      document.getElementById('placeholder').style.display = '';
+      return;
+    }
+    Quagga.start();
+    wrap.appendChild(overlay);
+    scanning = true;
+    const btn = document.getElementById('btn-start');
+    btn.textContent = '⬛ Stop Camera';
+    btn.classList.add('stop');
+    dotEl.className = 'dot active';
+    statusEl.textContent = 'Camera on — point at a barcode';
+  });
+
+  Quagga.onDetected(function(result) {
+    const code = result.codeResult.code;
+    const now = Date.now();
+    if (code === lastCode && now - lastTime < 2500) return;
+    lastCode = code;
+    lastTime = now;
+    addRow(code, 'Camera');
+    dotEl.className = 'dot found';
+    statusEl.textContent = 'Scanned: ' + code;
+    showToast('✓ ' + code);
+    setTimeout(() => {
+      if (scanning) { dotEl.className = 'dot active'; statusEl.textContent = 'Camera on — point at a barcode'; }
+    }, 1800);
+  });
+}
+
+function stopCamera() {
+  Quagga.stop();
+  scanning = false;
+  const wrap = document.getElementById('camera-wrap');
+  const overlay = document.getElementById('overlay');
+  if (overlay) overlay.remove();
+  wrap.querySelectorAll('video, canvas').forEach(el => el.remove());
+  document.getElementById('placeholder').style.display = '';
+  const btn = document.getElementById('btn-start');
+  btn.textContent = '▶ Start Camera';
+  btn.classList.remove('stop');
+  dotEl.className = 'dot';
+  statusEl.textContent = 'Camera off';
+}
+
+function addManual() {
+  const inp = document.getElementById('manual-input');
+  const val = inp.value.trim();
+  if (!val) return;
+  addRow(val, 'Manual');
+  inp.value = '';
+  showToast('Added: ' + val);
+}
+
+function addRow(code, source) {
+  const now = new Date();
+  const ts = now.toLocaleDateString('en-IN', {day:'2-digit',month:'short'}) + ' ' + now.toLocaleTimeString('en-IN', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const id = Date.now() + Math.random();
+  rows.push({ code, source, ts, id });
+  renderSheet();
+}
+
+function deleteRow(id) {
+  rows = rows.filter(r => r.id !== id);
+  renderSheet();
+}
+
+function clearSheet() {
+  if (!rows.length) return;
+  if (confirm('Clear all ' + rows.length + ' entries?')) { rows = []; renderSheet(); }
+}
+
+function renderSheet() {
+  document.getElementById('count-badge').textContent = '(' + rows.length + ' entr' + (rows.length === 1 ? 'y' : 'ies') + ')';
+  const tbody = document.getElementById('sheet-body');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty">No barcodes yet — start scanning!</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map((r, i) => `
+    <tr id="row-${r.id}" class="${i===rows.length-1?'flash':''}">
+      <td style="color:#aaa;font-size:11px;">${i+1}</td>
+      <td class="code">${esc(r.code)}</td>
+      <td class="ts">${r.ts}</td>
+      <td><span class="badge ${r.source==='Camera'?'badge-cam':'badge-man'}">${r.source==='Camera'?'Cam':'Man'}</span></td>
+      <td><button class="del-btn" onclick="deleteRow(${r.id})">&#x2715;</button></td>
+    </tr>`).join('');
+}
+
+function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function exportCSV() {
+  if (!rows.length) { alert('Nothing to export yet!'); return; }
+  const lines = ['#,Barcode,Timestamp,Source'];
+  rows.forEach((r, i) => lines.push(`${i+1},"${r.code}","${r.ts}","${r.source}"`));
+  const blob = new Blob([lines.join('\n')], {type:'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'barcode_scan_' + new Date().toISOString().slice(0,10) + '.csv';
+  a.click();
+}
+</script>
+</body>
+</html>
